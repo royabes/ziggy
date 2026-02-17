@@ -982,12 +982,35 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
 .hud-stat-label { color: var(--text-dim); }
 .hud-stat-value { color: var(--text); font-weight: bold; font-size: 1.1em; }
 
-/* Camera controls bar */
-.builder-chat {
-    padding: 10px 16px; background: linear-gradient(180deg, rgba(26,27,38,0.95), rgba(36,40,59,0.98));
+/* Toolbar bar */
+.builder-toolbar {
+    padding: 8px 16px; background: linear-gradient(180deg, rgba(26,27,38,0.95), rgba(36,40,59,0.98));
     border-top: 1px solid var(--blue-dim); display: flex; gap: 10px; flex-shrink: 0;
     align-items: center;
 }
+.toolbar-btn {
+    background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer;
+    font-family: 'JetBrains Mono', monospace; font-size: 0.8em; font-weight: bold;
+    letter-spacing: 0.04em; transition: all 0.2s; white-space: nowrap;
+}
+.toolbar-btn:hover {
+    background: var(--surfaceHi); border-color: var(--blue); color: var(--blue);
+    transform: translateY(-1px); box-shadow: 0 2px 8px rgba(122,162,247,0.2);
+}
+.toolbar-btn-accent {
+    background: linear-gradient(135deg, var(--purple), #7040c0); color: var(--bg);
+    border-color: var(--purple); box-shadow: 0 2px 8px rgba(187,154,247,0.25);
+}
+.toolbar-btn-accent:hover {
+    background: linear-gradient(135deg, #9b7ae0, #8050d0); color: var(--bg);
+    border-color: var(--purple); box-shadow: 0 4px 12px rgba(187,154,247,0.35);
+}
+.toolbar-btn-active {
+    background: var(--blue) !important; color: var(--bg) !important;
+    border-color: var(--blue) !important;
+}
+.hud-right.collapsed { width: 0; min-width: 0; overflow: hidden; border: none; padding: 0; }
 
 /* Task bar at bottom */
 .builder-tasks {
@@ -1121,12 +1144,19 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
             </div>
         </div>
     </div>
-    <div class="builder-chat" id="builder-chat">
-        <div style="display:flex;gap:4px;align-items:center;">
-            <button id="cam-rotate-left" title="Rotate left (Q)" style="background:var(--surface);border:1px solid var(--border);color:var(--text-dim);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:1em;line-height:1;">&#x21B6;</button>
-            <button id="cam-rotate-right" title="Rotate right (E)" style="background:var(--surface);border:1px solid var(--border);color:var(--text-dim);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:1em;line-height:1;">&#x21B7;</button>
+    <div class="builder-toolbar" id="builder-toolbar">
+        <div style="display:flex;gap:6px;align-items:center;">
+            <button id="cam-rotate-left" class="toolbar-btn" title="Rotate left (Q)">&#x21B6; Rotate</button>
+            <button id="cam-rotate-right" class="toolbar-btn" title="Rotate right (E)">Rotate &#x21B7;</button>
+            <button id="cam-top-view" class="toolbar-btn toolbar-btn-accent" title="Top view (T)">&#x25CE; Top</button>
+            <button id="cam-reset" class="toolbar-btn" title="Reset view (R)">&#x21BA; Reset</button>
         </div>
-        <div style="flex:1;"></div>
+        <div style="flex:1; text-align:center; color:var(--text-dim); font-size:0.75em; opacity:0.5;">
+            Drag to pan &middot; Scroll to zoom &middot; Right-drag to rotate
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;">
+            <button id="toggle-right-panel" class="toolbar-btn" title="Toggle activity panel">&#x25E8; Panel</button>
+        </div>
     </div>
     <div class="builder-tasks" id="builder-tasks"></div>
 </div>
@@ -1644,8 +1674,9 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
 
     // -- Canvas State --
     var cvs, ctx, dpr = 1;
-    var cam = { x: 0, y: 0, zoom: 1, baseX: 0, baseY: 0, rot: 0 };  // rot: 0-3 (0/90/180/270 deg)
+    var cam = { x: 0, y: 0, zoom: 1, baseX: 0, baseY: 0, rot: 0, topView: false };  // rot: 0-3 (0/90/180/270 deg)
     var camDrag = { active: false, startX: 0, startY: 0, camStartX: 0, camStartY: 0 };
+    var rotDrag = { active: false, startX: 0, startRot: 0 };  // right-click drag to rotate
     var cAgents = {};
     var cParticles = [];
     var cArcs = [];
@@ -1718,6 +1749,13 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
     function toScr(wx, wy, wz) {
         var z = cam.zoom;
         var r = rotateWorld(wx, wy);
+        if (cam.topView) {
+            // Top-down orthographic view
+            return {
+                x: r.x * TILE_W * 0.6 * z + cam.x,
+                y: r.y * TILE_W * 0.6 * z + cam.y
+            };
+        }
         return {
             x: (r.x - r.y) * TILE_W / 2 * z + cam.x,
             y: (r.x + r.y) * TILE_H / 2 * z - (wz || 0) * Z_H * z + cam.y
@@ -1816,7 +1854,7 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
             cam.y = my - (my - cam.y) * (cam.zoom / oldZoom);
         }, { passive: false });
 
-        // Pan with mouse drag
+        // Pan with left-click drag
         cvs.addEventListener("mousedown", function(e) {
             if (e.button === 0) {
                 camDrag.active = true;
@@ -1826,18 +1864,32 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
                 camDrag.camStartY = cam.y;
                 cvs.style.cursor = "grabbing";
             }
+            // Right-click drag to rotate
+            if (e.button === 2) {
+                rotDrag.active = true;
+                rotDrag.startX = e.clientX;
+                rotDrag.startRot = cam.rot;
+            }
         });
+        cvs.addEventListener("contextmenu", function(e) { e.preventDefault(); });
         window.addEventListener("mousemove", function(e) {
             if (camDrag.active) {
                 cam.x = camDrag.camStartX + (e.clientX - camDrag.startX);
                 cam.y = camDrag.camStartY + (e.clientY - camDrag.startY);
             }
+            if (rotDrag.active) {
+                var dx = e.clientX - rotDrag.startX;
+                // Every 80px of drag = one 90-degree rotation snap
+                var steps = Math.round(dx / 80);
+                cam.rot = ((rotDrag.startRot + steps) % 4 + 4) % 4;
+            }
         });
-        window.addEventListener("mouseup", function() {
+        window.addEventListener("mouseup", function(e) {
             if (camDrag.active) {
                 camDrag.active = false;
                 if (cvs) cvs.style.cursor = "grab";
             }
+            if (e.button === 2) rotDrag.active = false;
         });
 
         // Double-click to recenter
@@ -1858,8 +1910,15 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
             } else if (e.key === "e" || e.key === "E") {
                 cam.rot = (cam.rot + 1) % 4;  // rotate right
                 SFX.keystroke();
+            } else if (e.key === "t" || e.key === "T") {
+                cam.topView = !cam.topView;
+                var topBtn = $("cam-top-view");
+                if (topBtn) topBtn.classList.toggle("toolbar-btn-active", cam.topView);
+                SFX.keystroke();
             } else if (e.key === "r" || e.key === "R") {
-                cam.rot = 0; cam.zoom = 1;
+                cam.rot = 0; cam.zoom = 1; cam.topView = false;
+                var topBtn2 = $("cam-top-view");
+                if (topBtn2) topBtn2.classList.remove("toolbar-btn-active");
                 var wrap = $("builder-canvas-wrap");
                 if (wrap) { cam.x = wrap.clientWidth / 2; cam.y = wrap.clientHeight * 0.38; }
             }
@@ -2132,28 +2191,46 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         var bb2 = toScr(PR, PR, bz - baseDepth);
         var bb3 = toScr(-PR, PR, bz - baseDepth);
 
-        // Platform right side face
-        ctx.fillStyle = rgb(shade(COL.surface, 0.35), 0.7);
+        // Platform right side face (earthy tone)
+        ctx.fillStyle = "rgba(90,70,45,0.7)";
         ctx.beginPath();
         ctx.moveTo(bc1.x,bc1.y); ctx.lineTo(bc2.x,bc2.y);
         ctx.lineTo(bb2.x,bb2.y); ctx.lineTo(bb1.x,bb1.y);
         ctx.closePath(); ctx.fill();
-        // Platform front face
-        ctx.fillStyle = rgb(shade(COL.surface, 0.25), 0.7);
+        // Platform front face (darker earth)
+        ctx.fillStyle = "rgba(65,50,32,0.7)";
         ctx.beginPath();
         ctx.moveTo(bc2.x,bc2.y); ctx.lineTo(bc3.x,bc3.y);
         ctx.lineTo(bb3.x,bb3.y); ctx.lineTo(bb2.x,bb2.y);
         ctx.closePath(); ctx.fill();
 
-        // Platform surface (filled diamond)
-        ctx.fillStyle = rgb(COL.bg, 0.95);
+        // Platform surface — desert sand gradient
+        var sandCenter = toScr(0, 0, bz);
+        var sandR = Math.max(Math.abs(bc1.x - bc3.x), Math.abs(bc0.y - bc2.y)) * 0.7;
+        var sandGrad = ctx.createRadialGradient(sandCenter.x, sandCenter.y, 0, sandCenter.x, sandCenter.y, sandR);
+        sandGrad.addColorStop(0, "rgba(210,180,120,0.45)");   // warm sand center
+        sandGrad.addColorStop(0.4, "rgba(170,140,90,0.35)");  // mid sand
+        sandGrad.addColorStop(0.7, "rgba(120,95,60,0.25)");   // darker sand
+        sandGrad.addColorStop(1, "rgba(50,42,30,0.6)");        // dark earth at edges
+        ctx.fillStyle = sandGrad;
         ctx.beginPath();
         ctx.moveTo(bc0.x,bc0.y); ctx.lineTo(bc1.x,bc1.y);
         ctx.lineTo(bc2.x,bc2.y); ctx.lineTo(bc3.x,bc3.y);
         ctx.closePath(); ctx.fill();
+        // Sand grain noise (scattered dots for desert texture)
+        if (_qualityLevel > 0.5) {
+            for (var si = 0; si < 80; si++) {
+                var sx = sandCenter.x + (Math.sin(si * 137.5 + 0.3) * sandR * 0.85);
+                var sy = sandCenter.y + (Math.cos(si * 97.3 + 0.7) * sandR * 0.45);
+                var dist = Math.sqrt((sx - sandCenter.x) * (sx - sandCenter.x) + (sy - sandCenter.y) * (sy - sandCenter.y)) / sandR;
+                var grainA = 0.12 * (1 - dist);
+                ctx.fillStyle = "rgba(220,190,130," + grainA + ")";
+                ctx.beginPath(); ctx.arc(sx, sy, 1 + Math.random(), 0, Math.PI * 2); ctx.fill();
+            }
+        }
 
         // Surface grid lines
-        ctx.strokeStyle = rgb(COL.border, 0.07);
+        ctx.strokeStyle = rgb(COL.border, 0.05);
         ctx.lineWidth = 0.5;
         for (var i = -PR; i <= PR; i++) {
             var s1 = toScr(i, -PR, 0), e1 = toScr(i, PR, 0);
@@ -4261,9 +4338,7 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         }
     };
 
-    // (Chat/Build UI removed — Ziggy is visualization-only)
-
-    // Rotation buttons
+    // Toolbar buttons
     var rotL = $("cam-rotate-left"), rotR = $("cam-rotate-right");
     if (rotL) rotL.addEventListener("click", function() {
         cam.rot = (cam.rot + 3) % 4;
@@ -4272,6 +4347,29 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
     if (rotR) rotR.addEventListener("click", function() {
         cam.rot = (cam.rot + 1) % 4;
         SFX.keystroke();
+    });
+    var topBtn = $("cam-top-view");
+    if (topBtn) topBtn.addEventListener("click", function() {
+        cam.topView = !cam.topView;
+        topBtn.classList.toggle("toolbar-btn-active", cam.topView);
+        SFX.keystroke();
+    });
+    var resetBtn = $("cam-reset");
+    if (resetBtn) resetBtn.addEventListener("click", function() {
+        cam.rot = 0; cam.zoom = 1; cam.topView = false;
+        if (topBtn) topBtn.classList.remove("toolbar-btn-active");
+        var wrap = $("builder-canvas-wrap");
+        if (wrap) { cam.x = wrap.clientWidth / 2; cam.y = wrap.clientHeight * 0.38; }
+        SFX.keystroke();
+    });
+    var panelToggle = $("toggle-right-panel");
+    if (panelToggle) panelToggle.addEventListener("click", function() {
+        var rp = $("hud-right");
+        if (rp) {
+            rp.classList.toggle("collapsed");
+            // Resize canvas to fill the space
+            setTimeout(function() { if (typeof initCanvas === "function") initCanvas(); }, 100);
+        }
     });
 
     // Auto-detect mobile -> text mode
