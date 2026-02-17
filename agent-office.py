@@ -37,7 +37,7 @@ PORT = 37779
 EVENT_PORT = 37780
 MAX_EVENTS = 2000
 MAX_MESSAGES = 50
-HISTORY_PATH = Path.home() / ".local" / "share" / "agent-office" / "history.jsonl"
+HISTORY_PATH = Path.home() / ".local" / "share" / "ziggy" / "history.jsonl"
 
 # ─── State Dataclasses ────────────────────────────────────────────────────────
 
@@ -511,11 +511,7 @@ async def run_demo_scenario(sid: str = None):
     """Fire a realistic multi-agent build demo with timed delays."""
     if not sid:
         sid = f"demo-{int(time.time())}"
-    ts_base = datetime.now(timezone.utc)
     seq = 0
-
-    def ts(offset_s=0):
-        return (ts_base + __import__('datetime').timedelta(seconds=offset_s)).isoformat()
 
     async def fire(etype, data, agent="main", delay=0):
         nonlocal seq
@@ -731,6 +727,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     --bg: #1a1b26;
     --bg-deep: #16161e;
     --surface: #24283b;
+    --surfaceHi: #2d3154;
     --surface-hover: #292e42;
     --border: #414868;
     --blue-dim: rgba(122,162,247,0.2);
@@ -1173,22 +1170,6 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
     var currentSessionId = null;
     var userPinned = false;  // true when user explicitly selected a session
     var currentMode = "text";
-    var speechThrottle = {};
-
-    // Agent color palette
-    var AGENT_COLORS = [
-        {bg: "#7aa2f7", label: "Lead"},
-        {bg: "#bb9af7", label: "Purple"},
-        {bg: "#9ece6a", label: "Green"},
-        {bg: "#e0af68", label: "Yellow"},
-        {bg: "#7dcfff", label: "Cyan"},
-        {bg: "#ff9e64", label: "Orange"},
-        {bg: "#f7768e", label: "Red"},
-        {bg: "#c0caf5", label: "White"}
-    ];
-
-    // Claude bot SVG (simplified logo mark)
-    var BOT_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 15.5v-2h2v2h-2zm0-4v-2c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2H7c0-2.76 2.24-5 5-5s5 2.24 5 5c0 2.03-1.22 3.77-2.97 4.55L13 13.5h-2z"/></svg>';
 
     // ── Sound Engine (Web Audio API) ──
     var audioCtx = null;
@@ -1894,8 +1875,9 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
 
         // Double-click to recenter
         cvs.addEventListener("dblclick", function() {
-            cam.zoom = 1;
-            cam.rot = 0;
+            cam.zoom = 1; cam.rot = 0; cam.topView = false;
+            var topBtn = $("cam-top-view");
+            if (topBtn) topBtn.classList.remove("toolbar-btn-active");
             var wrap = $("builder-canvas-wrap");
             if (wrap) { cam.x = wrap.clientWidth / 2; cam.y = wrap.clientHeight * 0.38; }
         });
