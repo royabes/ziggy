@@ -419,31 +419,7 @@ async def ws_handler(websocket):
                     demo_sid = f"demo-{int(time.time())}"
                     asyncio.get_event_loop().create_task(run_demo_scenario(demo_sid))
                     await websocket.send(json.dumps({"type": "demo_started", "session_id": demo_sid}))
-                elif msg.get("type") == "chat":
-                    # Chat UI: process as session_start + user_prompt events
-                    prompt = msg.get("prompt", "")
-                    sid = msg.get("session_id", f"build-{int(time.time())}")
-                    ts = now_iso()
-                    project = prompt[:40].replace(" ", "-").lower()
-                    # Process session start
-                    payload = process_event({
-                        "session_id": sid, "type": "session_start",
-                        "agent_id": "main", "data": {"project": project},
-                        "timestamp": ts,
-                    })
-                    if payload:
-                        await broadcast_event(payload, sid)
-                        await broadcast_sessions()
-                    # Process user prompt
-                    payload = process_event({
-                        "session_id": sid, "type": "user_prompt",
-                        "agent_id": "main", "data": {"prompt": prompt},
-                        "timestamp": ts,
-                    })
-                    if payload:
-                        await broadcast_event(payload, sid)
-                    # Send updated state to this client
-                    await websocket.send(json.dumps(build_state_snapshot(sid)))
+                # (chat handler removed — Ziggy is visualization-only)
             except (json.JSONDecodeError, KeyError):
                 pass
     except websockets.exceptions.ConnectionClosed:
@@ -1006,33 +982,11 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
 .hud-stat-label { color: var(--text-dim); }
 .hud-stat-value { color: var(--text); font-weight: bold; font-size: 1.1em; }
 
-/* Chat input */
+/* Camera controls bar */
 .builder-chat {
     padding: 10px 16px; background: linear-gradient(180deg, rgba(26,27,38,0.95), rgba(36,40,59,0.98));
     border-top: 1px solid var(--blue-dim); display: flex; gap: 10px; flex-shrink: 0;
     align-items: center;
-}
-.builder-chat input {
-    flex: 1; background: var(--bg); border: 1px solid var(--border);
-    border-radius: 10px; padding: 10px 18px; color: var(--text);
-    font-family: 'JetBrains Mono', monospace; font-size: 0.9em;
-    outline: none; transition: border-color 0.3s, box-shadow 0.3s;
-}
-.builder-chat input:focus {
-    border-color: var(--blue);
-    box-shadow: 0 0 12px rgba(122,162,247,0.2), inset 0 0 4px rgba(122,162,247,0.05);
-}
-.builder-chat input::placeholder { color: var(--text-dim); opacity: 0.5; }
-.builder-chat button {
-    background: linear-gradient(135deg, var(--blue), #5d8de6); color: var(--bg); border: none;
-    border-radius: 10px; padding: 10px 20px; cursor: pointer;
-    font-family: 'JetBrains Mono', monospace; font-size: 0.85em;
-    font-weight: bold; letter-spacing: 0.08em; transition: all 0.2s;
-    box-shadow: 0 2px 8px rgba(122,162,247,0.25);
-}
-.builder-chat button:hover {
-    transform: translateY(-1px);
-    box-shadow: 0 4px 16px rgba(122,162,247,0.35);
 }
 
 /* Task bar at bottom */
@@ -1172,9 +1126,7 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
             <button id="cam-rotate-left" title="Rotate left (Q)" style="background:var(--surface);border:1px solid var(--border);color:var(--text-dim);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:1em;line-height:1;">&#x21B6;</button>
             <button id="cam-rotate-right" title="Rotate right (E)" style="background:var(--surface);border:1px solid var(--border);color:var(--text-dim);border-radius:8px;padding:8px 10px;cursor:pointer;font-size:1em;line-height:1;">&#x21B7;</button>
         </div>
-        <input type="text" id="chat-input" placeholder="Tell your AI team what to build..." autocomplete="off" />
-        <button id="chat-send">BUILD</button>
-        <button id="chat-demo" style="background:linear-gradient(135deg,var(--purple),#9060e0);color:var(--bg);border:none;border-radius:10px;padding:10px 16px;cursor:pointer;font-family:'JetBrains Mono',monospace;font-size:0.85em;font-weight:bold;letter-spacing:0.08em;box-shadow:0 2px 8px rgba(187,154,247,0.25);transition:all 0.2s;">DEMO</button>
+        <div style="flex:1;"></div>
     </div>
     <div class="builder-tasks" id="builder-tasks"></div>
 </div>
@@ -1669,10 +1621,10 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
 
     // -- Iso Config --
     var TILE_W = 64, TILE_H = 32, Z_H = 32;
-    var WORLD_R = 7, BUILD_R = 2;
+    var WORLD_R = 9, BUILD_R = 3;
     var BUILD_CX = 0, BUILD_CY = 0;
 
-    var AGENT_RADIUS = 4.2;  // Distance from build center to agent positions
+    var AGENT_RADIUS = 5.5;  // Distance from build center to agent positions
 
     // -- Colors --
     var COL = {
@@ -1716,14 +1668,14 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
 
     // === Building Grid System ===
     // The product being built is a voxel structure that starts translucent and solidifies
-    var BLDG_W = 5, BLDG_D = 5;
-    // Stepped pyramid layers: each level shrinks by 1
+    var BLDG_W = 9, BLDG_D = 9;
+    // Stepped pyramid layers: each level shrinks by 2 (wider base = more imposing ziggurat)
     var PYRAMID = [
-        {w: 5, d: 5},  // z=0: base (config, package.json, requirements.txt)
-        {w: 4, d: 4},  // z=1: core backend
-        {w: 3, d: 3},  // z=2: upper core
-        {w: 2, d: 2},  // z=3: frontend / tests
-        {w: 1, d: 1},  // z=4: capstone (CI, infra)
+        {w: 9, d: 9},  // z=0: foundation (81 blocks)
+        {w: 7, d: 7},  // z=1: base level (49 blocks)
+        {w: 5, d: 5},  // z=2: core (25 blocks)
+        {w: 3, d: 3},  // z=3: upper (9 blocks)
+        {w: 1, d: 1},  // z=4: capstone (1 block)
     ];
     var BLDG_MAX_H = PYRAMID.length;
     var BLDG_BLOCK_SZ = 0.52;  // world units per block
@@ -1941,13 +1893,25 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         var ids = Object.keys(cAgents);
         var n = ids.length;
         if (n === 0) return;
-        ids.forEach(function(id, i) {
-            var angle = -Math.PI / 2 + Math.PI * 2 * i / n;
+        // Main agent stays at center, subagents orbit around
+        var subIds = ids.filter(function(id) { return !cAgents[id].isMain; });
+        var nSub = subIds.length;
+        // Place main agent at center
+        if (cAgents["main"]) {
+            cAgents["main"].homeX = BUILD_CX;
+            cAgents["main"].homeY = BUILD_CY;
+            if (!cAgents["main"].moveState || cAgents["main"].moveState === "home") {
+                cAgents["main"].twx = BUILD_CX;
+                cAgents["main"].twy = BUILD_CY;
+            }
+        }
+        // Place subagents in orbit
+        subIds.forEach(function(id, i) {
+            var angle = -Math.PI / 2 + Math.PI * 2 * i / Math.max(nSub, 1);
             var homeX = BUILD_CX + Math.cos(angle) * AGENT_RADIUS;
             var homeY = BUILD_CY + Math.sin(angle) * AGENT_RADIUS;
             cAgents[id].homeX = homeX;
             cAgents[id].homeY = homeY;
-            // Only set target if agent is in idle/home state
             if (!cAgents[id].moveState || cAgents[id].moveState === "home") {
                 cAgents[id].twx = homeX;
                 cAgents[id].twy = homeY;
@@ -2531,21 +2495,11 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         var layer = fileLayer(filename);
         var color = fileTypeColor(filename);
 
-        // Pyramid layer mapping:
-        // Layer 0 (config) -> z:0 (wide base)
-        // Layer 1 (backend) -> z:1-2 (middle)
-        // Layer 2 (frontend) -> z:2-3 (upper)
-        // Layer 3 (CI/infra) -> z:4 (capstone)
-        var zMin, zMax;
-        if (layer === 0) { zMin = 0; zMax = 1; }
-        else if (layer === 1) { zMin = 1; zMax = 3; }
-        else if (layer === 2) { zMin = 2; zMax = 4; }
-        else { zMin = BLDG_MAX_H - 1; zMax = BLDG_MAX_H; }
-
-        // Find empty slot within pyramid bounds
+        // Bottom-up fill: pack blocks from z:0 upward so the pyramid
+        // visibly grows layer by layer (file type only affects color, not placement)
         var slot = null;
-        for (var z = zMin; z < zMax && !slot; z++) {
-            var pl = z < PYRAMID.length ? PYRAMID[z] : null;
+        for (var z = 0; z < BLDG_MAX_H && !slot; z++) {
+            var pl = PYRAMID[z];
             if (!pl) continue;
             var ox = Math.floor((BLDG_W - pl.w) / 2);
             var oy = Math.floor((BLDG_D - pl.d) / 2);
@@ -2553,20 +2507,6 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
                 for (var yi = oy; yi < oy + pl.d && !slot; yi++) {
                     if (bldgGrid[xi][yi][z] === null) {
                         slot = { x: xi, y: yi, z: z };
-                    }
-                }
-            }
-        }
-        // Overflow: find any empty pyramid slot
-        if (!slot) {
-            for (var zf = 0; zf < BLDG_MAX_H && !slot; zf++) {
-                var plf = PYRAMID[zf];
-                if (!plf) continue;
-                var oxf = Math.floor((BLDG_W - plf.w) / 2);
-                var oyf = Math.floor((BLDG_D - plf.d) / 2);
-                for (var xf = oxf; xf < oxf + plf.w && !slot; xf++) {
-                    for (var yf = oyf; yf < oyf + plf.d && !slot; yf++) {
-                        if (bldgGrid[xf][yf][zf] === null) slot = { x: xf, y: yf, z: zf };
                     }
                 }
             }
@@ -2840,8 +2780,10 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         var bob = a.status === "working" ? Math.sin(time * 0.003) * 0.07 : 0;
         bob += (a.buildBounce || 0);
         bob += (a.hopHeight || 0);  // hopping movement height
+        // Main agent is full size, subagents are 70% scale
+        var agentScale = a.isMain ? 1.0 : 0.70;
         // Squash/stretch dimensions
-        var sy = a.squashY || 1, sx = a.squashX || 1;
+        var sy = (a.squashY || 1) * agentScale, sx = (a.squashX || 1) * agentScale;
         var bw = BOT_BW * sx, bd = BOT_BD * sx, bh = BOT_BH * sy;
         var lw = BOT_LW * sx, ld = BOT_LD * sx, lh = BOT_LH * sy;
 
@@ -3104,6 +3046,31 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
             // Pencil tip
             ctx.fillStyle = rgb(COL.yellow, 0.5);
             ctx.beginPath(); ctx.arc(pcP.x + 4, pcP.y - 17, 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+
+        // Main agent distinction — golden star above head + glow ring
+        if (a.isMain) {
+            // Persistent golden glow ring under main agent
+            var mgp = toScr(wx + bw/2, wy + bd/2, 0);
+            var mgr = TILE_W * 0.55 * cam.zoom;
+            var mgg = ctx.createRadialGradient(mgp.x, mgp.y, mgr * 0.3, mgp.x, mgp.y, mgr);
+            mgg.addColorStop(0, rgb([255,215,0], 0.12));
+            mgg.addColorStop(1, rgb([255,215,0], 0));
+            ctx.fillStyle = mgg;
+            ctx.beginPath(); ctx.arc(mgp.x, mgp.y, mgr, 0, Math.PI * 2); ctx.fill();
+            // Floating golden star above head
+            var starP = toScr(wx + bw/2, wy + bd * 0.3, topZ + 0.7);
+            var starSz = 5 * cam.zoom;
+            var starFloat = Math.sin(time * 0.003) * 2;
+            ctx.fillStyle = rgb([255, 215, 0], a.opacity * (0.7 + 0.2 * Math.sin(time * 0.004)));
+            ctx.beginPath();
+            for (var si = 0; si < 5; si++) {
+                var sa = -Math.PI/2 + si * Math.PI * 2 / 5;
+                var sia = sa + Math.PI / 5;
+                ctx.lineTo(starP.x + Math.cos(sa) * starSz, starP.y + starFloat + Math.sin(sa) * starSz);
+                ctx.lineTo(starP.x + Math.cos(sia) * starSz * 0.4, starP.y + starFloat + Math.sin(sia) * starSz * 0.4);
+            }
+            ctx.closePath(); ctx.fill();
         }
 
         // Idle fidget — slight body wobble
@@ -3753,19 +3720,22 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
     function syncCanvas() {
         if (!state || !state.agents) return;
         var agents = state.agents;
-        // Filter: no "main" orchestrator, no "spawning" (intermediate state before working)
         var ids = Object.keys(agents).filter(function(id) {
-            return id !== "main" && agents[id].status !== "spawning";
+            return agents[id].status !== "spawning";
         });
 
         ids.forEach(function(id, i) {
             var a = agents[id];
             if (!cAgents[id]) {
+                // Main agent gets gold color; subagents get palette colors
+                var isMain = (id === "main");
+                var agentColor = isMain ? [255, 215, 0] : PALETTE[(a.desk_index || i) % PALETTE.length];
                 var ca = {
-                    id: id, name: a.name || id,
-                    color: PALETTE[(a.desk_index || i) % PALETTE.length],
+                    id: id, name: isMain ? "Claude" : (a.name || id),
+                    color: agentColor,
+                    isMain: isMain,
                     wx: BUILD_CX, wy: BUILD_CY,
-                    twx: BUILD_CX, twy: BUILD_CY,  // will be set by layoutAgents
+                    twx: BUILD_CX, twy: BUILD_CY,
                     status: a.status || "spawning",
                     tool: a.current_tool || "", speech: a.last_summary || a.current_tool || "",
                     toolCount: a.tool_count || 0,
@@ -3813,7 +3783,7 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         if (!state) return;
         var agents = state.agents || {};
         var agentIds = Object.keys(agents).filter(function(id) {
-            return id !== "main" && agents[id].status !== "spawning";
+            return agents[id].status !== "spawning";
         });
 
         // Mission prompt — find user_prompt events (data is in summary field as "User: ...")
@@ -4011,7 +3981,7 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         $("builder-project").textContent = state.project || state.id || "No session";
         var agents = state.agents || {};
         var agentIds = Object.keys(agents).filter(function(id) {
-            return id !== "main" && agents[id].status !== "spawning";
+            return agents[id].status !== "spawning";
         });
         var working = agentIds.filter(function(id){return agents[id].status==="working";}).length;
         var total = agentIds.length;
@@ -4291,60 +4261,7 @@ header h1 { font-size: 0.9em; letter-spacing: 3px; color: var(--blue); }
         }
     };
 
-    // -- Chat UI --
-    (function() {
-        var chatInput = $("chat-input");
-        var chatSend = $("chat-send");
-        if (!chatInput || !chatSend) return;
-
-        function sendChat() {
-            var msg = chatInput.value.trim();
-            if (!msg) return;
-            chatInput.value = "";
-
-            // Send via WebSocket (avoids CORS issues with event port)
-            if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({
-                    type: "chat",
-                    prompt: msg,
-                    session_id: "build-" + Date.now()
-                }));
-            }
-
-            // Visual feedback: shake + burst
-            triggerShake(4);
-            var cp = toScr(BUILD_CX, BUILD_CY, 3);
-            spawnBurst(cp.x, cp.y, COL.cyan, 15, 40, 0.8);
-
-            // Flash chat input
-            chatInput.style.borderColor = "var(--cyan)";
-            setTimeout(function() { chatInput.style.borderColor = ""; }, 600);
-        }
-
-        chatSend.addEventListener("click", sendChat);
-        chatInput.addEventListener("keydown", function(e) {
-            if (e.key === "Enter") sendChat();
-        });
-
-        // Demo button
-        var demoBtn = $("chat-demo");
-        if (demoBtn) {
-            demoBtn.addEventListener("click", function() {
-                if (ws && ws.readyState === WebSocket.OPEN) {
-                    ws.send(JSON.stringify({ type: "demo" }));
-                }
-                triggerShake(6);
-                var cp = toScr(BUILD_CX, BUILD_CY, 3);
-                spawnBurst(cp.x, cp.y, COL.purple, 20, 50, 1);
-                demoBtn.style.opacity = "0.5";
-                demoBtn.textContent = "RUNNING...";
-                setTimeout(function() {
-                    demoBtn.style.opacity = "1";
-                    demoBtn.textContent = "DEMO";
-                }, 30000);
-            });
-        }
-    })();
+    // (Chat/Build UI removed — Ziggy is visualization-only)
 
     // Rotation buttons
     var rotL = $("cam-rotate-left"), rotR = $("cam-rotate-right");
